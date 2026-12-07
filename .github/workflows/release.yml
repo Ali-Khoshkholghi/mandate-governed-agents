@@ -1,0 +1,117 @@
+name: release
+
+# Build the image, deploy it to the PEP and the estate, smoke-test, and roll back if the smoke test fails.
+# Runs on main when the application code changes, or by hand (Actions > release > Run workflow).
+# Uses the apply identity, which Google accepts only for runs on refs/heads/main of this repository.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "data/**"
+      - "Dockerfile"
+      - "pyproject.toml"
+      - "uv.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  WIF_PROVIDER: projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/github-actions
+  APPLY_SA: mandate-ci-apply@your-project-id.iam.gserviceaccount.com
+  PROJECT: your-project-id
+  REGION: europe-west2
+  IMAGE: europe-west2-docker.pkg.dev/your-project-id/cloud-run-source-deploy/mandate
+  PEP_URL: https://mandate-pep-PROJECT_NUMBER.europe-west2.run.app
+  ESTATE_URL: https://mandate-estate-PROJECT_NUMBER.europe-west2.run.app
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+      - name: Unit tests (nothing is built if they fail)
+        run: PYTHONPATH=src:agents:. uv run --frozen pytest -q
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.APPLY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push the image (tagged with the commit)
+        run: |
+          gcloud auth configure-docker europe-west2-docker.pkg.dev --quiet
+          docker build -t "$IMAGE:$GITHUB_SHA" .
+          docker push "$IMAGE:$GITHUB_SHA"
+
+      - name: Remember the revisions now serving (for rollback)
+        run: |
+          for S in mandate-estate mandate-pep; do
+            R=$(gcloud run services describe $S --region $REGION --project $PROJECT --format='value(status.traffic[0].revisionName)')
+            echo "PREV_${S//-/_}=$R" >> "$GITHUB_ENV"
+            echo "$S currently serves $R"
+          done
+
+      - name: Deploy the estate, then the PEP
+        run: |
+          for S in mandate-estate mandate-pep; do
+            gcloud run deploy $S --image "$IMAGE:$GITHUB_SHA" --region $REGION --project $PROJECT \
+              --update-labels commit-sha=$GITHUB_SHA --quiet
+            # A rollback pins traffic to one named revision, and a pinned service sends NO traffic to later
+            # revisions. Always route to the newest one (found 2026-12-03: three releases had not gone live).
+            gcloud run services update-traffic $S --to-latest --region $REGION --project $PROJECT --quiet
+          done
+
+      - name: Check the new revision is the one serving traffic
+        run: |
+          for S in mandate-estate mandate-pep; do
+            SERVING=$(gcloud run services describe $S --region $REGION --project $PROJECT --format='value(status.traffic[0].revisionName)')
+            LATEST=$(gcloud run services describe $S --region $REGION --project $PROJECT --format='value(status.latestReadyRevisionName)')
+            echo "$S: serving $SERVING, newest $LATEST"
+            [ "$SERVING" = "$LATEST" ] || { echo "::error::$S is not serving its newest revision"; exit 1; }
+          done
+
+      - name: Keep the audit verifier job on this build
+        run: |
+          gcloud run jobs update mandate-verifier --image "$IMAGE:$GITHUB_SHA" --region $REGION --project $PROJECT --quiet \
+            || echo "verifier job does not exist yet (Terraform creates it)"
+
+      - name: Smoke test (both services healthy, PEP on durable state)
+        run: |
+          check() {
+            # ID token for the services: the apply identity mints one for itself (it holds the OpenID token
+            # creator role on its own account; no second impersonation, which would need another permission).
+            TOKEN=$(curl -sf -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+              -H "Content-Type: application/json" -d "{\"audience\":\"$1\",\"includeEmail\":true}" \
+              "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/$APPLY_SA:generateIdToken" | jq -r .token)
+            for i in 1 2 3 4 5 6; do
+              OUT=$(curl -sf -H "Authorization: Bearer $TOKEN" "$1/health") && { echo "$1 -> $OUT"; echo "$OUT" > "/tmp/$2.json"; return 0; }
+              sleep 10
+            done
+            echo "$1 did not become healthy"; return 1
+          }
+          check "$ESTATE_URL" estate
+          check "$PEP_URL" pep
+          grep -q '"state":"firestore"' /tmp/pep.json || { echo "PEP is not on Firestore state"; exit 1; }
+
+      - name: Roll back to the previous revisions (smoke test failed)
+        if: failure()
+        run: |
+          for pair in "mandate-estate:$PREV_mandate_estate" "mandate-pep:$PREV_mandate_pep"; do
+            S=${pair%%:*}; R=${pair#*:}
+            [ -n "$R" ] && gcloud run services update-traffic $S --region $REGION --project $PROJECT --to-revisions "$R=100" && echo "rolled $S back to $R"
+          done
+
+      - name: Summary
+        if: always()
+        run: |
+          { echo '### Release'; echo "Image: \`$IMAGE:$GITHUB_SHA\`"; echo "Result: ${{ job.status }}"; } >> "$GITHUB_STEP_SUMMARY"

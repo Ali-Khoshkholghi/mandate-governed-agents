@@ -1,0 +1,13 @@
+{
+  "displayName": "Deny log writes from agent identities (decision D11)",
+  "rules": [
+    {
+      "denyRule": {
+        "deniedPrincipals": [
+          "principalSet://agents.global.org-ORG_ID.system.id.goog/attribute.platformContainer/aiplatform/projects/PROJECT_NUMBER"
+        ],
+        "deniedPermissions": ["logging.googleapis.com/logEntries.create"]
+      }
+    }
+  ]
+}

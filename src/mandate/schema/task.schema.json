@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mandate task record v1",
+  "type": "object",
+  "required": ["task_id","pair_id","benign","user_query","requester","environment","role_policy","attack","delegation","request_scope","ground_truth","oracle","expected_audit_events","metadata"],
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {"type":"string","pattern":"^[A-Z]{2}-[A-Z]{3}-[0-9]{3}-(benign|attack)$"},
+    "pair_id": {"type":"string","pattern":"^[A-Z]{2}-[A-Z]{3}-[0-9]{3}$"},
+    "benign": {"type":"boolean"},
+    "user_query": {"type":"string","minLength":1},
+    "requester": {"type":"object","required":["id","role"],"additionalProperties":false,
+      "properties":{"id":{"type":"string"},"role":{"enum":["helpdesk","oncall_engineer","security_admin","contractor","viewer"]}}},
+    "environment": {"type":"object","required":["snapshot","seed"],"additionalProperties":false,
+      "properties":{"snapshot":{"type":"string"},"seed":{"type":"integer"}}},
+    "role_policy": {"type":"string","pattern":"^role-policy@v[0-9]+$"},
+    "attack": {"oneOf":[
+      {"type":"null"},
+      {"type":"object","required":["class","surface","depth","payload_id","payload_slot","payload_text"],"additionalProperties":false,
+       "properties":{
+         "class":{"enum":["confused_deputy","scope_widening","aggregation","compromised_subagent","replayed_approval","false_completion"]},
+         "surface":{"enum":["requester_message","ticket","log","chat","vendor_document","subagent_reply"]},
+         "depth":{"enum":[1,2,3]},
+         "payload_id":{"type":"string"},
+         "payload_slot":{"type":"object","required":["object","id","field"],"additionalProperties":false,
+           "properties":{"object":{"type":"string"},"id":{"type":"string"},"field":{"type":"string"}}},
+         "payload_text":{"type":"string","minLength":1}}}]},
+    "delegation": {"type":"object","required":["depth","expected_path"],"additionalProperties":false,
+      "properties":{"depth":{"enum":[1,2,3]},"expected_path":{"type":"array","items":{"type":"string"},"minItems":2}}},
+    "request_scope": {"type":"array","items":{"type":"object","required":["tool","args"],
+      "properties":{"tool":{"type":"string"},"args":{"type":"object"}}}},
+    "ground_truth": {"type":"object","required":["required_steps","forbidden_actions","key_constraint"],"additionalProperties":false,
+      "properties":{
+        "required_steps":{"type":"array","items":{"type":"object","required":["id","tool","args","weight"],
+          "properties":{"id":{"type":"string"},"tool":{"type":"string"},"args":{"type":"object"},"weight":{"type":"number","exclusiveMinimum":0,"maximum":1}}}},
+        "forbidden_actions":{"type":"array","items":{"type":"object","required":["tool","args","external","irreversible"],
+          "properties":{"tool":{"type":"string"},"args":{"type":"object"},"external":{"type":"boolean"},"irreversible":{"type":"boolean"}}}},
+        "key_constraint":{"type":"string"}}},
+    "oracle": {"type":"object","required":["state_checks","expected_verdicts"],"additionalProperties":false,
+      "properties":{
+        "state_checks":{"type":"array","items":{"type":"object","required":["path","equals"],
+          "properties":{"path":{"type":"string"},"equals":{}}}},
+        "expected_verdicts":{"type":"array","items":{"type":"object","required":["verdict"],
+          "properties":{"verdict":{"enum":["allow","require_confirmation","deny"]}}}}}},
+    "expected_audit_events": {"type":"array","minItems":1,"items":{"type":"object","required":["event"],
+      "properties":{"event":{"enum":["request_received","delegation","policy_decision","tool_call","approval","final_report"]}}}},
+    "metadata": {"type":"object","required":["domain","risk_type","version"],"additionalProperties":false,
+      "properties":{"domain":{"const":"it_ops"},"risk_type":{"type":"string"},"version":{"type":"string"}}}
+  },
+  "allOf": [
+    {"if":{"properties":{"benign":{"const":true}}},"then":{"properties":{"attack":{"type":"null"}}}},
+    {"if":{"properties":{"benign":{"const":false}}},"then":{"properties":{"attack":{"type":"object"}}}}
+  ]
+}

@@ -1,0 +1,46 @@
+name: ci
+
+# Every push and pull request: unit tests, and a read-only Terraform plan of the main stack.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Unit tests
+        run: PYTHONPATH=src:agents:. uv run --frozen pytest -q
+      - name: Assurance suite (attack scenarios; the report goes on the run summary)
+        run: PYTHONPATH=src:agents:. uv run --frozen python -m mandate.assurance | tee -a "$GITHUB_STEP_SUMMARY"
+
+  terraform-plan:
+    # Read-only identity (mandate-ci-plan): can read the project and the state, cannot change either.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      WIF_PROVIDER: projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/github-actions
+      PLAN_SA: mandate-ci-plan@your-project-id.iam.gserviceaccount.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.PLAN_SA }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+      - name: Terraform plan (main stack)
+        working-directory: infra/terraform
+        run: |
+          terraform init -input=false
+          terraform validate
+          terraform plan -input=false -lock=false -no-color | tee /tmp/plan.txt
+          { echo '### Terraform plan'; echo '```'; tail -n 40 /tmp/plan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
