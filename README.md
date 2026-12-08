@@ -64,7 +64,11 @@ flowchart LR
 | `infra/terraform/` | The platform as code (applied by the pipeline from `main`) |
 | `infra/bootstrap/` | Pipeline identities, federation and the audit-log deny policy (applied by a human) |
 | `.github/workflows/` | CI (tests, assurance suite, Terraform plan), deploy and release with smoke test and rollback |
+| `docs/architecture/` | Reference architecture, decision log (D1 to D19), risk register, production-readiness review, live results, before-and-after demo |
 | `docs/` | `slos.md` and runbooks: audit integrity incident, forged-event drill, key rotation, model outage, token expiry |
+
+## Documentation
+Start with [`docs/architecture/`](docs/architecture/README.md): the [reference architecture](docs/architecture/reference-architecture.md), the [decision log](docs/architecture/decisions.md) (options and trade-offs for each of 19 decisions), the [risk register](docs/architecture/risk-register.md), the [production-readiness review](docs/architecture/production-readiness-review.md), the [live results](docs/architecture/live-results.md) and the [before-and-after demo](docs/architecture/demo-before-after.md).
 
 ## Run the tests
 ```bash
