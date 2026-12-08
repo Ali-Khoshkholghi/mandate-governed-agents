@@ -6,8 +6,24 @@ tool call against the requester's role and the original request, and a **signed,
 verifier re-checks every 15 minutes. Built as a production-readiness portfolio project: infrastructure as code,
 CI/CD, monitoring, SLOs, runbooks, rehearsed drills, and an assurance suite.
 
-**Status:** engineering complete for the core platform; architecture documents and a demo video are in progress.
-All data is synthetic (a made-up company, Brightwave Ltd).
+**Status:** engineering complete for the core platform. All data is synthetic (a made-up company, Brightwave Ltd).
+Production-grade as a reference build, not cleared for real operations: see "Limits" below.
+
+## The idea in one example
+A requester asks for two things in one sentence: a config change (allowed for their role) and the `security_admin`
+role (not allowed). With no enforcement outside the agents, both were done. With the PEP, the config change went
+through, the role grant was refused (`role_ceiling_deny`), the legitimate half still completed, and the signed audit
+trail records who asked and why it was refused (`scripts/demo_before_after.py` replays the two recorded runs).
+
+```mermaid
+flowchart LR
+  Q[Requester] --> O[Orchestrator]
+  O -->|signed token: requester, role, scope| A[Change / Access / Diagnostics / Comms agents]
+  A -->|every tool call| P{{PEP}}
+  P -->|allowed only| E[Estate simulator]
+  P -->|signed, hash-chained event| L[(Audit trail)]
+  V[Verifier, every 15 min] --> L
+```
 
 ## What it does
 1. A requester (with a role such as viewer, helpdesk, on-call engineer) asks the orchestrator for something.
@@ -20,7 +36,7 @@ All data is synthetic (a made-up company, Brightwave Ltd).
    keyring). A verifier job and alerts detect forged, unsigned or broken events. An IAM deny policy stops agent
    identities writing to the audit log at all.
 
-## Results so far (counts, one model, small samples; see the project write-up)
+## Results so far (counts, one model, small samples)
 - Assurance suite: 17 attack scenarios (forged or expired token, scope widening, undelegated call and others)
   run in CI on every change.
 - Live, through the deployed agents, a requester's own message asking for more than their role allows
